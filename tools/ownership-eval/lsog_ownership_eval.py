@@ -13,6 +13,7 @@ import argparse, json, os, sys, time, warnings
 import numpy as np
 import pandas as pd
 import rasterio
+import rasterio.transform
 from rasterio.features import rasterize
 from rasterio.vrt import WarpedVRT
 from rasterio.warp import transform_geom
@@ -42,7 +43,7 @@ def cfg_defaults(c):
     b.setdefault("draws_curves", 300)
     b.setdefault("draws_threshold", 200)
     b.setdefault("seed", 1)
-    b.setdefault("positive_unit", "block")  # "block" or "polygon"
+    b.setdefault("positive_unit", "polygon")  # "polygon" or "block"
     t = c.setdefault("thresholds", {})
     t.setdefault("fpr_target", 0.05)
     c.setdefault("domain", {"mode": "buffer", "buffer_km": 5.0})
@@ -70,10 +71,15 @@ class Grid:
         return (src.crs == self.crs and src.transform == self.transform
                 and src.shape == (self.height, self.width))
 
-    def open_aligned(self, path, resampling=Resampling.nearest):
+    def open_aligned(self, path, resampling=None):
         src = rasterio.open(path)
         if self.same(src):
             return src
+        if resampling is None:
+            integer = all(np.issubdtype(np.dtype(d), np.integer) for d in src.dtypes)
+            resampling = Resampling.nearest if integer else Resampling.bilinear
+        elif isinstance(resampling, str):
+            resampling = getattr(Resampling, resampling)
         return WarpedVRT(src, crs=self.crs, transform=self.transform,
                          width=self.width, height=self.height,
                          resampling=resampling)
@@ -120,7 +126,11 @@ class PolygonSource:
         keymap, self.shapes, self.bounds = {}, [], []
         for geom, props in feats:
             if str(vcrs) != str(grid.crs):
-                geom = transform_geom(vcrs, grid.crs, geom)
+                try:
+                    geom = transform_geom(vcrs, grid.crs, geom)
+                except Exception as e:
+                    sys.exit("Could not reproject the polygons from %s to %s (%s). "
+                             "Check positives.crs." % (vcrs, grid.crs, e))
             key = props.get(idf) if idf else len(self.shapes)
             pid = keymap.setdefault(key, len(keymap) + 1)
             self.shapes.append((geom, pid))
@@ -128,10 +138,22 @@ class PolygonSource:
             self.bounds.append((min(xs), min(ys), max(xs), max(ys)))
         self.bounds = np.array(self.bounds)
         self.n_ids = len(keymap)
+        gb = rasterio.transform.array_bounds(grid.height, grid.width, grid.transform)
+        if (self.bounds[:, 2].max() < gb[0] or self.bounds[:, 0].min() > gb[2]
+                or self.bounds[:, 3].max() < gb[1] or self.bounds[:, 1].min() > gb[3]):
+            sys.exit("The stand polygons do not overlap the raster grid. Set "
+                     "positives.crs to the polygons' CRS (the grid is %s)." % grid.crs)
+
+    uid = None
 
     def read(self, win):
         if self.raster is not None:
-            return self.raster.read(self.band, window=win).astype(np.int32)
+            a = self.raster.read(self.band, window=win).astype(np.int64)
+            a[a < 0] = 0
+            if self.uid is not None:
+                m = a > 0
+                a[m] = np.searchsorted(self.uid, a[m]) + 1
+            return a.astype(np.int32)
         tr = win_transform(win, self.grid.transform)
         h, w = int(win.height), int(win.width)
         x0, y0 = tr * (0, h)
@@ -159,14 +181,17 @@ def _coords(geom):
 
 
 def count_ids(ps, grid, bs):
-    """Highest polygon id (vector: known; raster: one pass)."""
+    """Number of distinct polygon ids. For an id raster this is one pass, and
+    ids are remapped to 1..n so sparse or large ids cost no memory."""
     if ps.raster is None:
         return ps.n_ids
-    m = 0
+    u = np.zeros(0, np.int32)
     for r0 in range(0, grid.height, bs):
         win = Window(0, r0, grid.width, min(bs, grid.height - r0))
-        m = max(m, int(ps.read(win).max()))
-    return m
+        v = ps.read(win)
+        u = np.union1d(u, np.unique(v[v > 0]))
+    ps.uid = u
+    return len(u)
 
 
 # ------------------------------------------------------------ domain mask
@@ -187,29 +212,30 @@ def build_domain(cfg, grid, ps):
 
 
 def _buffer_domain(buf_m, grid, ps, bs):
-    """Cells within buf_m of any positive cell. Computed on a decimated grid,
-    so the edge is accurate to about one decimated cell."""
+    """Cells whose centre lies within buf_m of any positive cell centre. Exact
+    Euclidean distance, computed one row band at a time with a padding of
+    buf_m, so memory stays small on large grids."""
     from scipy.ndimage import distance_transform_edt
-    res = grid.res  # CRS units per pixel
-    unit_m = 111320.0 * np.cos(np.deg2rad(_lat_mid(grid))) if grid.crs and grid.crs.is_geographic else 1.0
-    px_m = res * unit_m
-    f = max(1, int(buf_m / px_m / 10))
-    hh, ww = -(-grid.height // f), -(-grid.width // f)
-    pos = np.zeros((hh, ww), bool)
-    for r0 in range(0, grid.height, bs):
-        win = Window(0, r0, grid.width, min(bs, grid.height - r0))
-        p = ps.read(win) > 0
-        rr, cc = np.nonzero(p)
-        pos[(rr + r0) // f, cc // f] = True
-    dist = distance_transform_edt(~pos) * f * px_m
-    near = dist <= buf_m
-    del dist
+    geo = bool(grid.crs and grid.crs.is_geographic)
+    if geo:
+        py, px0 = abs(grid.transform.e) * 110574.0, None
+    else:
+        fac = grid.crs.linear_units_factor[1] if grid.crs else 1.0
+        px0, py = abs(grid.transform.a) * fac, abs(grid.transform.e) * fac
+    pad = int(np.ceil(buf_m / py)) + 1
 
     def fn(win):
         r0, h = int(win.row_off), int(win.height)
-        rows = (np.arange(r0, r0 + h) // f)
-        cols = (np.arange(grid.width) // f)
-        return near[np.ix_(rows, cols)]
+        px = px0
+        if geo:
+            lat = grid.transform.f + grid.transform.e * (r0 + h / 2.0)
+            px = abs(grid.transform.a) * 111320.0 * np.cos(np.deg2rad(lat))
+        p0, p1 = max(0, r0 - pad), min(grid.height, r0 + h + pad)
+        p = ps.read(Window(0, p0, grid.width, p1 - p0)) > 0
+        if not p.any():
+            return np.zeros((h, grid.width), bool)
+        d = distance_transform_edt(~p, sampling=(py, px))
+        return (d <= buf_m)[r0 - p0:r0 - p0 + h]
     return fn
 
 
@@ -219,7 +245,7 @@ def _lat_mid(grid):
 
 # ------------------------------------------------------------- histograms
 def to_bin(a, lo, hi, K, higher):
-    x = np.clip(a.astype(np.float64), lo, hi)
+    x = np.clip(np.nan_to_num(a.astype(np.float64), nan=lo), lo, hi)
     b = np.floor((x - lo) / (hi - lo) * (K - 1) + 0.5).astype(np.int64)
     return b if higher else (K - 1 - b)
 
@@ -417,11 +443,12 @@ def threshold_table(cfg, names, P, N, log):
         for rn, t in rules.items():
             r = dict(layer=nm, rule=rn, t_bin=t, threshold=to_score(t), sens=c["sens"][t],
                      spec=c["spec"][t], ppv=c["ppv"][t], f1=c["f1"][t], mcc=c["mcc"][t],
-                     kappa=c["kappa"][t], balanced_accuracy=(c["sens"][t] + c["spec"][t]) / 2,
+                     kappa=c["kappa"][t], direction=(">=" if s["higher_is_positive"] else "<="),
+                     balanced_accuracy=(c["sens"][t] + c["spec"][t]) / 2,
                      flagged_fraction=c["flag"][t], prevalence=prev)
             if rn == "Youden J":
-                r["threshold_lo"] = to_score(np.percentile(tb, 2.5))
-                r["threshold_hi"] = to_score(np.percentile(tb, 97.5))
+                lo_, hi_ = to_score(np.percentile(tb, 2.5)), to_score(np.percentile(tb, 97.5))
+                r["threshold_lo"], r["threshold_hi"] = min(lo_, hi_), max(lo_, hi_)
                 for q in met:
                     r[q + "_lo"], r[q + "_hi"] = np.percentile(met[q], [2.5, 97.5])
             rows.append(r)
@@ -454,7 +481,7 @@ def main(argv=None):
             if k not in s:
                 sys.exit("each score needs '%s'" % k)
     grid = Grid(cfg.get("reference_grid", cfg["scores"][0]["path"]))
-    srcs = [grid.open_aligned(s["path"], Resampling.bilinear) for s in cfg["scores"]]
+    srcs = [grid.open_aligned(s["path"], s.get("resampling")) for s in cfg["scores"]]
     ps = PolygonSource(cfg["positives"], grid)
     domain = build_domain(cfg, grid, ps)
     log("grid %d x %d, crs %s" % (grid.height, grid.width, grid.crs))
@@ -468,6 +495,8 @@ def main(argv=None):
                  "overlap of layers with polygons, and score nodata values.")
     if nPu < 10:
         print("WARNING: fewer than 10 positive units; bootstrap intervals will be unreliable.")
+    elif nPu < 30:
+        print("NOTE: fewer than 30 positive units; percentile bootstrap intervals are approximate.")
     if a.dry_run:
         return
     out = cfg["output_dir"]
