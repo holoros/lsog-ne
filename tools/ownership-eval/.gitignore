@@ -1,0 +1,10 @@
+out*/
+*.tif
+*.tiff
+*.shp
+*.gpkg
+*.geojson
+!examples/*.geojson
+*_PREV*
+__pycache__/
+*.npz

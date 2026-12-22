@@ -1,0 +1,7 @@
+numpy>=1.21
+pandas>=1.3
+rasterio>=1.3
+scipy>=1.7
+# optional: geopandas>=0.12 to read shapefiles or GeoPackages (GeoJSON needs nothing extra)
+# optional: pyyaml to use YAML configs (JSON needs nothing extra)
+# R (figure only): data.table, ggplot2, patchwork
