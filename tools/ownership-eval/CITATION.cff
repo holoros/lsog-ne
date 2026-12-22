@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "lsog-ownership-eval: evaluating gridded late-successional and old-growth layers against an ownership's own stands"
+type: software
+version: 0.1.0
+date-released: 2026-12-22
+authors:
+  - family-names: Weiskittel
+    given-names: Aaron R.
+    orcid: "https://orcid.org/0000-0003-2534-4478"
+    affiliation: "University of Maine, Center for Research on Sustainable Forests"

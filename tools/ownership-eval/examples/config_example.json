@@ -1,0 +1,15 @@
+{
+  "scores": [
+    {"name": "Layer A", "path": "layerA.tif", "band": 1, "min": 0, "max": 100, "nodata": 255},
+    {"name": "Layer B", "path": "layerB.tif", "band": 1, "min": 0, "max": 1}
+  ],
+  "positives": {"path": "my_late_successional_stands.gpkg", "layer": "stands", "id_field": "STAND_ID"},
+  "domain": {"mode": "buffer", "buffer_km": 5},
+  "block_px": 192,
+  "bins": 1001,
+  "common_mask": true,
+  "output_dir": "out",
+  "bootstrap": {"draws_auc": 1000, "draws_curves": 300, "draws_threshold": 200, "seed": 1,
+                "positive_unit": "polygon"},
+  "thresholds": {"fpr_target": 0.05}
+}
