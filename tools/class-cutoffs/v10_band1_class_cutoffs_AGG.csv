@@ -1,0 +1,7 @@
+class,basis,cutoff_probability,cutoff_stored_value,lo95,hi95,n_positive,n_negative,sensitivity,specificity,auc,share_of_valid_cells_at_or_above_pct,fia_share_of_forest_land_pct
+transitioning_or_better,field_points_youden,0.042,420,0.023,0.056,183,282,0.880,0.911,0.962,19.69,11.84
+late_successional_or_old_growth,field_points_youden,0.064,640,0.045,0.092,100,365,0.960,0.822,0.929,11.77,1.26
+old_growth,field_points_youden,0.082,820,0.081,0.168,24,441,1.000,0.735,0.885,8.06,0.10
+transitioning_or_better,fia_area_match,0.0638,638,0.0597,0.0685,356,,,,,11.83,11.84
+late_successional_or_old_growth,fia_area_match,0.1822,1822,0.1678,0.2022,39,,,,,1.26,1.26
+old_growth,fia_area_match,0.2954,2954,0.2655,0.3675,3,,,,,0.10,0.10
