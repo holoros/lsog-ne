@@ -30,4 +30,8 @@ The field-point cutoffs flag 19.7, 11.8 and 8.1 percent of valid cells against F
 
 Field points and inventory plot coordinates are not in this repository. `point_class_cutoffs.py` reads a points file where it is stored and writes aggregates only. No per-plot or per-parcel values are written by any script here.
 
-The committed scripts take paths as arguments; the 22 December run used earlier copies with fixed paths. The area-matched cutoffs were reproduced with these scripts on 23 December 2026. The field-point cutoffs were not rerun with the committed copy.
+The committed scripts take paths as arguments. On 23 December 2026 they reproduced both the area-matched and the field-point cutoffs of the 22 December run exactly.
+
+## Held-out check at ecoreserve plots (23 December 2026)
+
+A check registered before any value was read: v10 band 1 at 739 Maine Natural Areas Program ecoreserve plots, against two structural labels from current tree lists (basal area in trees of 40 cm dbh or more at least 12.535 m2 ha-1, 176 plots; basal area in trees of 51 cm or more at least 9.18 m2 ha-1, 64 plots). AUC was 0.72 (95% interval 0.68 to 0.76) and 0.75 (0.70 to 0.80), well below the in-sample field-point values. The best-separating cutoffs were 0.067 and 0.059, so the 0.064 field-point cutoff transfers in location (Youden J 0.32 against a best of 0.33), with sensitivity 0.70 and specificity 0.62 for the first label. At the FIA area-match cutoff of 0.18 sensitivity falls to 0.22 with specificity 0.94. The plots are a purposive sample on conserved land and the labels are structural proxies.
